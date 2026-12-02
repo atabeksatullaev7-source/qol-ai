@@ -23,11 +23,39 @@ def features(p):
     d=np.linalg.norm(p[:,None,:]-p[None,:,:],axis=-1)
     return np.r_[d[np.triu_indices(21,1)],p[:,1],np.abs(p[:,0])]
 def geometry(p):
-    scale=max(float(np.linalg.norm(p[9]-p[0])),1e-6)
+    # Conservative, scale-normalized landmark rules; not probabilities.
+    scale=float(np.linalg.norm(p[9]-p[0]))
+    if scale<1e-6 or not np.isfinite(p).all(): return ()
+    def cosine(a,b,c):
+        u=p[a]-p[b]; v=p[c]-p[b]
+        return float(np.dot(u,v)/max(np.linalg.norm(u)*np.linalg.norm(v),1e-6))
+    def finger(m,j,k,t):
+        a,b=cosine(m,j,k),cosine(j,k,t)
+        reach=np.linalg.norm(p[t]-p[m])/scale
+        if a<-.72 and b<-.65 and reach>.40: return 1
+        if a>-.30 or (reach<.36 and b>-.75): return 0
+        return -1
+    f=tuple(finger(*q) for q in [(5,6,7,8),(9,10,11,12),(13,14,15,16),(17,18,19,20)])
     pinch=np.linalg.norm(p[4]-p[8])/scale
-    def straight(a,b,c):
-        u=p[a]-p[b];v=p[c]-p[b];return np.dot(u,v)/max(np.linalg.norm(u)*np.linalg.norm(v),1e-6)
-    return pinch<.32 and sum(straight(*t)<-.70 for t in [(9,10,12),(13,14,16),(17,18,20)])>=2
+    if pinch<.28 and f[1:]==(1,1,1): return ('ok',)
+    thumb_straight=cosine(2,3,4)<-.65
+    thumb_away=np.linalg.norm(p[4]-p[5])/scale>.48
+    thumb_open=thumb_straight and thumb_away
+    thumb_closed=np.linalg.norm(p[4]-p[5])/scale<.38 or cosine(2,3,4)>-.20
+    if f==(1,1,1,1):
+        if thumb_open:
+            # Palm and five are visually similar; use model if it agrees.
+            gap=np.mean([np.linalg.norm(p[i]-p[j])/scale for i,j in [(8,12),(12,16),(16,20)]])
+            return ('palm','five') if gap<.32 else ('five','palm')
+        if thumb_closed:return ('four',)
+    if f==(1,1,0,0) and thumb_closed:return ('two',)
+    if f==(1,1,1,0) and thumb_closed:return ('three',)
+    if f==(1,0,0,0) and thumb_closed:return ('index',)
+    if f==(0,0,0,0) and thumb_open:
+        dx,dy=(p[4]-p[2])[:2]
+        if abs(dy)>1.5*abs(dx) and abs(dy)>.35*scale:
+            return ('up' if dy<0 else 'down',)
+    return ()
 def scores(data,mode):
     global rf,cnn
     with Image.open(io.BytesIO(data)) as src:
@@ -39,8 +67,11 @@ def scores(data,mode):
             import joblib
             rf=joblib.load(ROOT/'landmark_model.joblib');rf.n_jobs=1
         probs=np.zeros(len(labels));probs[rf.classes_.astype(int)]=rf.predict_proba(features(p)[None,:])[0]
-        # Preserve geometric OK fallback, but never invent confidence.
-        if geometry(p) and (labels[int(probs.argmax())]!='ok' or probs.max()<.5):return None,'OK — geometrik tekseriw (procent esaplanbadı)'
+        candidates=geometry(p)
+        # Rule-based fallback only when the RF does not agree confidently.
+        if candidates and (labels[int(probs.argmax())] not in candidates or probs.max()<.5):
+            name=candidates[0]
+            return None,f'{NAMES.get(name,name)} — geometrik tekseriw (procent esaplanbadı)'
         return probs,None
     if mode!='ir':raise ValueError('Rejim nadurıs')
     if cnn is None:
@@ -58,8 +89,14 @@ def predict(images,mode='rgb'):
     with lock:
         results=[scores(data,mode) for data in images]
     if len(results)==1 and results[0][1]:return results[0][1]
-    if all(msg and msg.startswith('OK') for _,msg in results):return results[0][1]
-    if any(p is None for p,_ in results):return 'Ishara anıqlanbadı'
+    if all(msg and msg==results[0][1] and 'geometrik tekseriw' in msg for _,msg in results):return results[0][1]
+    if any(p is None for p,_ in results):
+        messages=[msg for p,msg in results if p is None]
+        if messages and all(m and m==messages[0] and 'geometrik tekseriw' in m for m in messages):
+            valid=[p for p,_ in results if p is not None]
+            if all(p.max()>=.5 and messages[0].startswith(NAMES.get(labels[int(p.argmax())],labels[int(p.argmax())])+' — geometrik') for p in valid):return messages[0]
+        return 'Ishara anıqlanbadı — kadrlar sáykes emes'
+
     p=np.mean([p for p,_ in results],axis=0);i=int(p.argmax());c=float(p[i])
     if c<.5:return 'Ishara anıqlanbadı (50% dan tómen)'
     return f'{NAMES.get(labels[i],labels[i])} — {c:.1%}'
