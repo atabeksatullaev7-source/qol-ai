@@ -14,7 +14,8 @@ def reply(chat,text):tg('sendMessage',chat_id=chat,text=text)
 def process(u):
     m=u.get('message',{});chat=m.get('chat',{}).get('id')
     if not chat:return
-    if m.get('text','').startswith(('/start','/help')):return reply(chat,'Sálem! Qol súwretin jiberiń. Ápiwayı súwret RGB rejiminde analizlenedi. Infraqızıl súwret ushın caption: /ir. '+BASE)
+    if m.get('text','').startswith(('/start','/help')):
+        return reply(chat,'Sálem! Gesture AI botına xosh keldińiz! 🤖\n\nQol isharasınıń súwretin jiberiń. Bot ápiwayı hám infraqızıl súwretlerdi avtomatik analizleydi.\n\n🌐 https://qol-ai.onrender.com')
     photo=m.get('photo');doc=m.get('document',{})
     f=photo[-1] if photo else doc if doc.get('mime_type','').startswith('image/') else None
     if not f:return reply(chat,'Qol súwretin jiberiń.')
